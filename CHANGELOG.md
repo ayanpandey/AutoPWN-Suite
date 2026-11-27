@@ -16,12 +16,18 @@ existing release summaries; they do not retroactively claim artifact signing.
   slower than the delay got none: with a 2-second delay and 3-second answers, each request went out as
   soon as the previous answer arrived. TLS handshakes are paced the same way. The README described the
   old behaviour ("between request starts") (#127).
+- With a scan interval (the daemon), a scan that fails on an NVD lookup or Nmap error saves its output so
+  far, reports the failure and waits for the next round. It no longer exits with status 1, which made
+  systemd restart the service after 5 seconds and rescan continuously. A single run still exits with
+  status 1 (#132).
 
 ### Security changes
 
 - Session recovery keeps the existing sign-in and CSRF requirements.
 - No security impact. The configured delay is now kept against slow targets, so a scan sends requests
   less often than before, never more often.
+- A persistent lookup failure no longer turns an interval scan into continuous scanning of the target
+  network.
 
 ## [2.10.0] - 2026-11-26
 

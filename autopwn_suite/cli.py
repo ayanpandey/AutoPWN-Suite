@@ -252,6 +252,7 @@ def main() -> None:
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from exc
     no_hosts = None
+    failed = None
     try:
         if lookup.local:
             console.print(_("Local NVD database: {count} CVEs; updated {updated_at}. Findings are possible vulnerabilities.").format(
@@ -271,11 +272,17 @@ def main() -> None:
             SaveOutput(console, args.output_type, args.output, args.output_folder, targetarg)
         except OSError:
             log.logger("error", _("The recorded output could not be saved."))
-        raise SystemExit(str(exc)) from exc
+        # In interval mode the failure is reported below and the round still waits: exiting would make
+        # systemd restart the service after 5 seconds and rescan the network continuously.
+        if not (args.scan_interval and args.scan_interval > 0):
+            raise SystemExit(str(exc)) from exc
+        failed = exc
     finally:
         lookup.close()
 
-    if no_hosts is not None:
+    if failed is not None:
+        log.logger("error", console_safe(str(failed)))  # the output was already saved above
+    elif no_hosts is not None:
         console.print(str(no_hosts))  # nothing was scanned: no report and no output file
     else:
         # Only an offline mode the operator chose suppresses the report; an automatic fallback to the local

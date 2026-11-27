@@ -8,6 +8,7 @@ from unittest.mock import DEFAULT, MagicMock, patch
 import pytest
 
 from autopwn_suite.cli import StartScanning, main
+from autopwn_suite.scanner import PortScanFailed
 from autopwn_suite.utils import GetHostsToScan, NoHostsFound
 
 
@@ -171,7 +172,7 @@ class TestEmptyDiscovery:
     next one instead of exiting, because systemd restarts an exited service after 5 seconds."""
 
     @staticmethod
-    def run_main(scan_interval):
+    def run_main(scan_interval, scan_error=None, logger=None):
         args = MagicMock(
             version=False, config=None, daemon_install=False, daemon_uninstall=False, create_config=False,
             no_color=True, web=False, web_reset_account=False, offline=False, update_vuln_db=False,
@@ -182,8 +183,13 @@ class TestEmptyDiscovery:
                 ParamPrint=DEFAULT, StartScanning=DEFAULT, InitializeReport=DEFAULT, SaveOutput=DEFAULT,
                 sleep=DEFAULT) as mocks:
             mocks["InitReport"].return_value = (None, None)
-            mocks["StartScanning"].side_effect = NoHostsFound("No hosts found! Oct 19 2026 12:00:00 - Scan completed.")
-            main()
+            mocks["StartScanning"].side_effect = scan_error or NoHostsFound(
+                "No hosts found! Oct 19 2026 12:00:00 - Scan completed.")
+            if logger is not None:
+                with patch("autopwn_suite.cli.Logger", return_value=logger):
+                    main()
+            else:
+                main()
         return mocks
 
     def test_a_daemon_waits_for_its_next_round(self):
@@ -205,6 +211,37 @@ class TestEmptyDiscovery:
     def test_discovery_without_hosts_raises_the_dedicated_exit(self):
         with pytest.raises(NoHostsFound, match="No hosts found!"):
             GetHostsToScan([], MagicMock())
+
+@pytest.mark.unit
+class TestFailedScanRound:
+    """With a scan interval (the daemon) a failed scan keeps its output, reports the failure and waits for
+    the next round: exiting would make systemd restart the service after 5 seconds and rescan at once."""
+
+    ERRORS = [RuntimeError("NVD lookup failed"), PortScanFailed("Error: nmap failed")]
+
+    @pytest.mark.parametrize("error", ERRORS)
+    def test_a_daemon_waits_for_its_next_round_after_a_failed_scan(self, error):
+        mocks = TestEmptyDiscovery.run_main(3600, scan_error=error)
+
+        mocks["sleep"].assert_called_once_with(3600)
+        mocks["SaveOutput"].assert_called_once()
+        mocks["InitializeReport"].assert_not_called()
+
+    @pytest.mark.parametrize("error", ERRORS)
+    def test_the_failure_is_still_reported(self, error):
+        logger = MagicMock()
+        TestEmptyDiscovery.run_main(3600, scan_error=error, logger=logger)
+
+        assert any(call.args[0] == "error" and str(error.code if isinstance(error, SystemExit) else error)
+                   in call.args[1] for call in logger.logger.call_args_list)
+
+    @pytest.mark.parametrize("scan_interval", [None, 0])
+    @pytest.mark.parametrize("error", ERRORS)
+    def test_a_single_run_still_exits_with_the_message_and_status_1(self, scan_interval, error):
+        with pytest.raises(SystemExit) as stopped:
+            TestEmptyDiscovery.run_main(scan_interval, scan_error=error)
+
+        assert stopped.value.code == str(error)
 
 
 @pytest.mark.unit
