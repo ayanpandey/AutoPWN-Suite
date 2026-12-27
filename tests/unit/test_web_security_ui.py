@@ -121,6 +121,25 @@ assert.equal(nodes.get('scan-resume-dialog').open,false);
 """)
 
 
+def test_resume_asks_for_a_poll_with_pollnow():
+    run_js("""
+responseJobs[0].status='partial';responseJobs[0].can_resume=true;
+responseJobs[0].web_coverage=[{endpoint:row.url,status:'partial',requests:20,issues:['Request budget reached']}];
+await window.webSecurity.refresh();
+fetch=async(url,opts)=>{
+  calls.push([url,opts]);
+  const data=url==='/api/scans/job'?{...responseJobs[0],resume_web_options:{...catalog.defaults}}:url==='/api/scans'?responseJobs:url==='/api/web/findings'?responseRows:{ok:true};
+  return {ok:true,json:async()=>data};
+};
+const polls=[];
+poll=()=>polls.push('poll');
+pollNow=()=>polls.push('pollNow');
+await window.webSecurity.resume('job');
+await emit('click','',{webAction:'resume-submit'});await flush();
+assert.deepEqual(polls,['pollNow']);
+""")
+
+
 def test_web_finding_badge_is_visible_and_tracks_refreshes():
     run_js("""
 assert.equal(nodes.get('badge-web').textContent,1);
